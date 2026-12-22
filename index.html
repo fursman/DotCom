@@ -181,6 +181,7 @@
     const phaseOf = (el) => Math.acos(clamp((el - (SUN_HIGH + SUN_LOW) / 2) / ((SUN_HIGH - SUN_LOW) / 2), -1, 1)) / (2 * Math.PI);
     let dayPhase = params.has('sun') ? phaseOf(parseFloat(params.get('sun'))) : params.has('t') ? parseFloat(params.get('t')) : phaseOf(7.5);
     let dayRate = params.has('sun') || params.has('t') ? 0 : 1 / SUN_CYCLE;
+    const SUNSET_P = phaseOf(0);
     let SUN_ELEV = deg(elevOf(dayPhase));
     const SUN_E = 20.0;                               // solar irradiance (arbitrary HDR units)
     const MIE = 0.9;
@@ -1115,14 +1116,19 @@
           gl_FragColor = vec4(mix(c, h, fog), 1.0);
         }`
     });
+    const RIDGES = [[3300, 150, 5, 3.1, 0.35], [5200, 330, 4, 9.7, 0.45], [9000, 700, 3, 21.3, 0.62]];      // distance, height, shape, seed, how far it dips in the gap
+    function ridgeY(k, az) {
+      const [, h, f, sd, gapKeep] = RIDGES[k], x = Math.sin(az), z = -Math.cos(az), i = Math.round(((az / (Math.PI * 2)) % 1 + 1) % 1 * 720);
+      const n = fbm2(x * f * 0.5 + sd, z * f * 0.5 + sd, 3) + 0.22 * fbm2(x * f * 5 + sd, z * f * 5, 3), trees = h2(i, sd) * 0.02 + 0.03 * vnoise(i * 0.7, sd);
+      return h * (0.15 + 1.15 * n + trees) * lerp(1, gapKeep, gapOf(az));
+    }
     {
       const pos = [], ah = [], ind = [], N = 720;
-      [[3300, 150, 5, 3.1, 0.35], [5200, 330, 4, 9.7, 0.45], [9000, 700, 3, 21.3, 0.62]].forEach(([r, h, f, sd, gapKeep]) => {
+      RIDGES.forEach(([r], ring) => {
         const b = pos.length / 3;
         for (let i = 0; i <= N; i++) {
           const az = i / N * Math.PI * 2, x = Math.sin(az), z = -Math.cos(az);
-          const n = fbm2(x * f * 0.5 + sd, z * f * 0.5 + sd, 3) + 0.22 * fbm2(x * f * 5 + sd, z * f * 5, 3), trees = h2(i, sd) * 0.02 + 0.03 * vnoise(i * 0.7, sd);
-          const y = h * (0.15 + 1.15 * n + trees) * lerp(1, gapKeep, gapOf(az));
+          const y = ridgeY(ring, az);
           for (let k = 0; k < 4; k++) { pos.push(x * r, -60 + (y + 60) * k / 3, z * r); ah.push(k / 3); }
           if (i < N) for (let k = 0; k < 3; k++) { const p = b + i * 4 + k; ind.push(p, p + 4, p + 1, p + 1, p + 4, p + 5); }
         }
@@ -1495,7 +1501,7 @@
 
     const grassMat = bladeMat({ a: [0.030, 0.055, 0.010], b: [0.115, 0.150, 0.034], c: [0.27, 0.215, 0.085], taper: '(1.0 - t * t * 0.85)', ao: '0.55', root: '0.16' });
     const reedMat = bladeMat({ a: [0.045, 0.060, 0.016], b: [0.105, 0.150, 0.038], c: [0.24, 0.185, 0.075], taper: 'smoothstep(1.02, 0.55, t) * (0.75 + 0.5 * t)', ao: '0.45', root: '0.36' });
-    const cattails = [];
+    const cattails = [], reedBed = [];
     {
       const atShore = (az, s) => { const r = shoreR(az) + s; return [Math.sin(az) * r, -Math.cos(az) * r]; };
       // meadow grass: thick at the water's edge, sparser and taller away from it
@@ -1527,6 +1533,7 @@
           if (rand() < 0.075) cattails.push([x + rr(-1, 1), groundH(x, z) - 0.2, z + rr(-1, 1), h * rr(1.0, 1.18) + 1.5, rand() * 6.283, rr(0.02, 0.10), 0.13, rand() * 0.6]);
         }
       }
+      reedBed.push(...reeds);
       plant(reeds, reedMat, bladeGeo(6), { mirror: true, under: true });
       plant(cattails, bladeMat({ a: [0.06, 0.08, 0.02], b: [0.12, 0.14, 0.04], c: [0.2, 0.16, 0.07], taper: '(1.0 - 0.6 * t)', ao: '0.25', root: '0.40' }), bladeGeo(6), { mirror: true, under: true, thin: false });
     }
@@ -2060,6 +2067,8 @@
     let dropN = 0;
     function dropAt(x, z, r, s) { if (dropN < 8) drops[dropN++].set(x, z, r, s); }
     const GRAVITY = 74, wrapA = (a) => { a = (a + Math.PI) % (2 * Math.PI); return (a < 0 ? a + 2 * Math.PI : a) - Math.PI; };
+    // how near a duck in the hand may come: near enough to just about fill the screen
+    const holdDist = (d) => 4.3 * d.s / Math.sin(Math.atan(Math.tan(deg(camera.fov / 2)) * Math.min(1, camera.aspect)));
     const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _nrm = new THREE.Vector3();
     function updateDucks(t, dt) {
       const breeze = 0.25 + 0.2 * Math.sin(t * 0.13);
@@ -2071,6 +2080,13 @@
           const px = d.vx, pz = d.vz;
           d.vx += ((d.hx - d.x) * k - d.vx * c) * dt; d.vy += ((d.hy - d.y) * k - d.vy * c) * dt; d.vz += ((d.hz - d.z) * k - d.vz * c) * dt;
           d.vtx += (clamp(-d.vx * 0.012, -0.6, 0.6) - d.tx) * 60 * dt - d.vtx * 6 * dt; d.vtz += (clamp(-d.vz * 0.012, -0.6, 0.6) - d.tz) * 60 * dt - d.vtz * 6 * dt;
+          {
+            const dx = d.x - camera.position.x, dy = d.y + 1.7 * d.s - camera.position.y, dz = d.z - camera.position.z, q = Math.max(Math.hypot(dx, dy, dz), 0.01), lim = holdDist(d);
+            if (q < lim) {
+              const f = (lim - q) / q * (1 - Math.exp(-dt * 16)), into = Math.min(0, (d.vx * dx + d.vy * dy + d.vz * dz) / q) / q;      // eased out, and no longer coming closer
+              d.x += dx * f; d.y += dy * f; d.z += dz * f; d.vx -= dx * into; d.vy -= dy * into; d.vz -= dz * into;
+            }
+          }
           d.air = true;
         } else if (d.y > water + 0.9 * d.s) {
           d.air = true; d.vy -= GRAVITY * dt;
@@ -2437,6 +2453,58 @@
       flies.a.needsUpdate = flies.b.needsUpdate = true;
     }
     // ------------------------------------------------------------------
+    //  Where the low sun (or moon) can actually reach the water. A small map of the
+    //  pond, each point of it looking toward the light past the real silhouettes of
+    //  the trees and hedgerows, the reeds and the bank, and the ridges beyond. The
+    //  glitter follows it, so it withdraws across the pond as the light goes down.
+    // ------------------------------------------------------------------
+    const SHADE_W = 172, shadeRT = new THREE.WebGLRenderTarget(64, 64, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    const shadeMat = (() => {
+      const n = treeMesh.geometry.instanceCount, tp = treeMesh.geometry.attributes.aPos.array, tt = treeMesh.geometry.attributes.aTree.array, td = new Float32Array(n * 8);
+      for (let i = 0; i < n; i++) { td.set(tp.subarray(i * 4, i * 4 + 4), i * 4); td.set(tt.subarray(i * 4, i * 4 + 4), (n + i) * 4); }
+      const trees = new THREE.DataTexture(td, n, 2, THREE.RGBAFormat, THREE.FloatType); trees.needsUpdate = true;
+      // the horizon by compass bearing: three ridges as slopes, then bank, meadow, reeds and shoreline
+      const N = 512, hd = new Float32Array(N * 8), reed = new Float32Array(N), rh = new Float32Array(N);
+      for (const r of reedBed) { const b = Math.floor(((azOf(r[0], r[2]) / (2 * Math.PI)) % 1 + 1) % 1 * N) % N; reed[b]++; rh[b] = Math.max(rh[b], (r[1] + r[3]) * 0.86); }
+      for (let i = 0; i < N; i++) {
+        const az = (i + 0.5) / N * Math.PI * 2, s = Math.sin(az), c = -Math.cos(az), R = shoreR(az); let far = 0;
+        for (let k = 0; k < 3; k++) hd[i * 4 + k] = ridgeY(k, az) / RIDGES[k][0];
+        for (let r = 240; r < 520; r += 20) far = Math.max(far, (groundH(s * r, c * r) + 2.0) / r);
+        const o = (N + i) * 4; hd[o] = far; hd[o + 1] = 1 - Math.exp(-reed[i] * 0.10); hd[o + 2] = rh[i]; hd[o + 3] = R;
+      }
+      const horizon = new THREE.DataTexture(hd, N, 2, THREE.RGBAFormat, THREE.FloatType); horizon.needsUpdate = true;
+      return new THREE.ShaderMaterial({
+        depthTest: false, depthWrite: false, vertexShader: fsVS,
+        uniforms: { uKeyD: L.uKeyD, tTrees: { value: trees }, tHor: { value: horizon }, tAtlas: { value: treeRT.textures[0] } },
+        fragmentShader: /* glsl */`
+          precision highp float; varying vec2 vUv; uniform vec3 uKeyD; uniform highp sampler2D tTrees, tHor; uniform sampler2D tAtlas;
+          vec4 hor(vec2 p, int row) {
+            float x = fract(atan(p.x, -p.y) / 6.2831853) * ${N}.0 - 0.5, f = fract(x); int i = int(floor(x));
+            return mix(texelFetch(tHor, ivec2((i + ${N}) % ${N}, row), 0), texelFetch(tHor, ivec2((i + 1) % ${N}, row), 0), f);
+          }
+          float reach(vec2 p, vec2 l, float R) { float b = dot(p, l); return -b + sqrt(max(b * b - dot(p, p) + R * R, 0.0)); }
+          void main() {
+            vec2 p = (vUv * 2.0 - 1.0) * ${SHADE_W}.0; float lh = max(length(uKeyD.xz), 1e-4), k = uKeyD.y / lh, v = 1.0; vec2 l = uKeyD.xz / lh;
+            const float S = 0.0062;                                                  // the light is a disc, not a point
+            for (int i = 0; i < 3; i++) { float R = i == 0 ? ${RIDGES[0][0]}.0 : i == 1 ? ${RIDGES[1][0]}.0 : ${RIDGES[2][0]}.0; v *= smoothstep(-S, S, k - hor(p + l * reach(p, l, R), 0)[i]); }
+            v *= smoothstep(-S, S, k - hor(p + l * reach(p, l, 330.0), 1).x);
+            vec4 b = hor(p + l * reach(p, l, 145.0), 1); float d = reach(p, l, b.w); b = hor(p + l * d, 1); d = reach(p, l, b.w);
+            float y = max(d, 0.0) * k;
+            v *= mix(0.12, 1.0, smoothstep(1.5, 5.5, y + 1.5)) * (1.0 - 0.8 * b.y * smoothstep(b.z + 1.5, b.z - 3.0, y));
+            for (int i = 0; i < ${n}; i++) {
+              if (v < 0.004) break;
+              vec4 T = texelFetch(tTrees, ivec2(i, 0), 0); vec2 q = T.xz - p, dir = normalize(T.xz); float t = dot(q, dir) / max(dot(l, dir), 1e-3);
+              if (t <= 0.0 || dot(l, dir) < 0.02) continue;
+              float hh = T.w * 1.0526, up = (t * k - T.y) / hh; if (up > 1.0) continue;
+              vec4 A = texelFetch(tTrees, ivec2(i, 1), 0); float u = dot(l * t - q, vec2(-dir.y, dir.x)) / (hh * A.y); if (abs(u) > 0.5) continue;
+              float sl = floor(A.x + 0.5); vec2 at = (vec2(mod(sl, 2.0), floor(sl * 0.5)) + 0.0078 + vec2(u + 0.5, max(up, 0.002)) * 0.9844) * 0.5;
+              v *= 1.0 - textureLod(tAtlas, at, clamp(log2(t * 2.0 * S / hh * ${TREE_N}.0), 0.0, 4.5)).a;
+            }
+            gl_FragColor = vec4(v);
+          }`
+      });
+    })();
+    // ------------------------------------------------------------------
     //  Sound: rises slowly after the first touch, unless it was switched off on an earlier visit.
     //  The pond itself is made of real recordings from US national parks (public domain, see
     //  sounds/CREDITS.txt), which are only fetched then. Squeaks, plops and splashes are played by the page.
@@ -2623,7 +2691,7 @@
         uCasc: { value: new THREE.Vector3(...CASCADES.map(c => c.L)) },
         uMirrorMatrix: { value: mirrorTexMatrix }, uMirrorInv: { value: mirrorInv }, uMirrorPos: { value: new THREE.Vector3() },
         tRefl: { value: null }, tReflDepth: { value: null }, tRefr: { value: null }, tRefrDepth: { value: null },
-        uCalm: { value: 1 }, uKeyVis: { value: 1 }, uRes: { value: new THREE.Vector2() }, uNear: { value: camera.near }, uFar: { value: camera.far }
+        tShade: { value: shadeRT.texture }, uCalm: { value: 1 }, uKeyVis: { value: 1 }, uRes: { value: new THREE.Vector2() }, uNear: { value: camera.near }, uFar: { value: camera.far }
       },
       vertexShader: /* glsl */`
         ${SWELL_GLSL}
@@ -2637,7 +2705,7 @@
         precision highp float;
         #include <packing>
         uniform float uKeyVis, uNear, uFar, uCalm;
-        uniform sampler2D tWave0, tWave1, tWave2, tRipple, tDetail, tRefl, tReflDepth, tRefr, tRefrDepth;
+        uniform sampler2D tWave0, tWave1, tWave2, tRipple, tDetail, tRefl, tReflDepth, tRefr, tRefrDepth, tShade;
         uniform vec3 uCasc, uMirrorPos; uniform mat4 uMirrorMatrix, uMirrorInv; uniform vec2 uRes;
         varying vec3 vWorld; varying vec2 vSwell; varying float vViewZ;
         ${SKY_GLSL}
@@ -2721,6 +2789,7 @@
             }
             spec *= mix(1.0, gl0, 0.55 * smoothstep(40.0, 170.0, dist) * smoothstep(0.0, 0.002, variance));
           }
+          spec *= texture(tShade, xz / ${(SHADE_W * 2).toFixed(1)} + 0.5).r;          // only where the light clears the trees and the hills
           col += min(spec, vec3(900.0));
 
           // ---- after dark, disturbed water lights up from within
@@ -3145,6 +3214,9 @@
         if (ray.ray.intersectPlane(handPlane.set(_up, -11), _d) === null || _d.distanceTo(camera.position) > 260) { camera.getWorldDirection(_c); _d.copy(ray.ray.origin).addScaledVector(ray.ray.direction, 110); }
         const r = Math.hypot(_d.x, _d.z), q = r > 112 ? 112 / r : 1;
         d.hx = _d.x * q; d.hz = _d.z * q; d.hy = clamp(_d.y - 2, 8, 46);
+        // ... and the lower, the closer, but never closer than a screenful of duck
+        const lim = holdDist(d) * 1.04, o = ray.ray.origin, v = ray.ray.direction;
+        if (Math.hypot(d.hx - o.x, d.hy + 1.7 * d.s - o.y, d.hz - o.z) < lim) { d.hx = o.x + v.x * lim; d.hy = Math.max(o.y + v.y * lim - 1.7 * d.s, 2); d.hz = o.z + v.z * lim; }
         return;
       }
       if (!down || (e.pointerType === 'mouse' && !e.buttons)) {
@@ -3232,22 +3304,24 @@
     const BASE_EV = params.has('ev') ? parseFloat(params.get('ev')) : 0.80;
     const lumaOf = (x, y, z) => 0.2126 * x + 0.7152 * y + 0.0722 * z;
     const refKey = (() => { const a = sampleLight(0.8); return lumaOf(a[0], a[1], a[2]) * 0.25 + lumaOf(a[9], a[10], a[11]); })();
-    let targetExposure = BASE_EV, sunAz = 0, nightK = 0, keyIsMoon = false;
+    let targetExposure = BASE_EV, nightK = 0, keyIsMoon = false;
     const sunE = new THREE.Vector3(), moonE = new THREE.Vector3(), _v = new THREE.Vector3();
     function updateLight(t) {
       const el = elevOf(dayPhase); SUN_ELEV = deg(el);
-      sunAz = 0.10 * Math.sin(t * 0.0021 + 0.3);                      // stays in the gap between the trees
+      // a high-latitude summer sun: it goes all the way round the horizon, low enough to be gold. It noons on the
+      // left, sinks across the gap in the trees, passes under, and comes up behind the pond. It lingers a little at sunset
+      const round = 2 * Math.PI * (dayPhase - SUNSET_P), sunAz = 0.13 + round - 0.42 * Math.sin(round);
       const ce = Math.cos(SUN_ELEV); sunDir.set(Math.sin(sunAz) * ce, Math.sin(SUN_ELEV), -Math.cos(sunAz) * ce);
       skyU.uSunAz.value.set(Math.sin(sunAz), -Math.cos(sunAz));
       const a = sampleLight(el);
       nightK = 1 - sstep(el, -9.5, -3.2);
-      // the moon climbs as the sun sinks, and is gone again before it returns
-      const mEl = deg(lerp(-6, 25, sstep(-el, 1.0, 13.5))), mAz = 0.62;
+      // the moon has its own arc: up on the left as the sun sinks, highest over the pond at midnight, down on the right before dawn
+      const mr = 2 * Math.PI * (dayPhase - 0.5), mEl = deg(lerp(-6, 25, sstep(-el, 1.0, 13.5))), mAz = 0.42 + mr - 0.42 * Math.sin(mr);
       moonDir.set(Math.sin(mAz) * Math.cos(mEl), Math.sin(mEl), -Math.cos(mAz) * Math.cos(mEl)).normalize();
       const mUp = sstep(mEl, 0.02, 0.28);
       moonE.set(0.62, 0.74, 1.0).multiplyScalar(0.40 * nightK * mUp);
-      const below = sstep(el, -0.6, 1.6);                             // the far ridge takes the last of it
-      sunE.set(a[0], a[1], a[2]).multiplyScalar(below);
+      const below = sstep(el, 0.1, 2.6);                              // the far ridge takes the last of it
+      sunE.set(a[0], a[1], a[2]).multiplyScalar(below * (1 - 0.72 * (1 - gapOf(sunAz)) * (1 - sstep(el, 3, 12))));      // away from the gap it has the wood to climb over first
       keyIsMoon = el < -3.4;
       keyDir.copy(keyIsMoon ? moonDir : sunDir);
       const kv = 0.32 + 0.68 * keyVis;
@@ -3472,6 +3546,7 @@
       stepClouds(t);
       renderEnvFace(frameNo % 6);
       if (CAPTURE || frameNo % 8 === 2) probeKeyVis();
+      if (CAPTURE || frameNo % 4 === 1) blit(shadeMat, shadeRT);
 
       // ---- water simulation
       updateOcean(tLoop); renderCaustics(); stepRipples(dt);
