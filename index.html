@@ -34,7 +34,7 @@
   <div id="nogl">This one needs WebGL2. <a href="/">Back to the ducks</a></div>
   <div id="ui">
     <div id="dial" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
-    <button id="snd" type="button" aria-label="Sound" aria-pressed="false"></button>
+    <button id="snd" type="button" aria-label="Sound" aria-pressed="true"></button>
   </div>
   <script type="importmap">
   {
@@ -2437,13 +2437,13 @@
       flies.a.needsUpdate = flies.b.needsUpdate = true;
     }
     // ------------------------------------------------------------------
-    //  Sound: off until it is asked for. The pond itself is made of real recordings from
-    //  US national parks (public domain, see sounds/CREDITS.txt), which are only fetched once
-    //  sound is switched on. Squeaks, plops and splashes are played by the page.
+    //  Sound: rises slowly after the first touch, unless it was switched off on an earlier visit.
+    //  The pond itself is made of real recordings from US national parks (public domain, see
+    //  sounds/CREDITS.txt), which are only fetched then. Squeaks, plops and splashes are played by the page.
     // ------------------------------------------------------------------
     const sound = (() => {
-      let ac = null, master, on = false, asked = false, nb = null, calls = null, dozing = 0;
-      try { on = localStorage.getItem('pondSoundOn') === '1'; } catch (err) { /* private mode */ }
+      let ac = null, master, on = true, nb = null, calls = null, dozing = 0;
+      try { on = localStorage.getItem('pondSoundOn') !== '0'; } catch (err) { /* private mode */ }
       // name: [seconds until it repeats, loudness]
       const BEDS = { day: [54, 1.25], dawn: [50, 0.75], crickets: [18.5, 0.62], frogs: [33, 0.55] }, beds = {};
       // the voices in calls.mp3: [start, length, loudness, muffled by distance above this many Hz]
@@ -2453,11 +2453,11 @@
       const F = (type, f, q, to) => { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.connect(to); return b; };
       const pan = (x, to) => { if (!ac.createStereoPanner) return to; const p = ac.createStereoPanner(); p.pan.value = clamp(x, -1, 1); p.connect(to); return p; };
       const get = async (name) => { const r = await fetch('sounds/' + name + '.mp3'); if (!r.ok) throw new Error(name); const d = await r.arrayBuffer(); return new Promise((ok, no) => ac.decodeAudioData(d, ok, no)); };
-      function start() {
+      function start(fade = 5) {
         if (!on || CAPTURE) return;
         if (ac) { clearTimeout(dozing); if (ac.state !== 'running' && !document.hidden) ac.resume(); return; }
         const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-        ac = new C(); master = G(0, ac.destination); master.gain.linearRampToValueAtTime(0.9, ac.currentTime + 1.5); nb = noiseBuf();
+        ac = new C(); { const rise = G(0, ac.destination), c = new Float32Array(64).map((_, i) => (i / 63) ** 2); rise.gain.setValueCurveAtTime(c, ac.currentTime, fade); master = G(0.9, rise); } nb = noiseBuf();
         for (const n in BEDS) get(n).then((buf) => {
           const s = ac.createBufferSource(), g = G(0, master); s.buffer = buf; s.loop = true; s.loopStart = 0.1; s.loopEnd = 0.1 + BEDS[n][0]; s.connect(n === 'frogs' ? F('lowpass', 3600, 0.3, g) : g); s.start(0, 0.1 + Math.random() * (BEDS[n][0] - 1)); beds[n] = g;
         }).catch(() => { /* offline, or opened from a file: the pond is just quieter */ });
@@ -2477,7 +2477,7 @@
         start, get on() { return on; }, get beds() { return Object.keys(beds).map(n => n + ' ' + beds[n].gain.value.toFixed(2)).join(', ') + (calls ? ', calls' : ''); },
         toggle() {
           on = !on; try { localStorage.setItem('pondSoundOn', on ? '1' : '0'); } catch (err) { /* private mode */ }
-          start(); if (ac) { master.gain.cancelScheduledValues(ac.currentTime); master.gain.setTargetAtTime(on ? 0.9 : 0, ac.currentTime, on ? 0.5 : 0.15); if (!on) dozing = setTimeout(() => ac.suspend(), 1200); }
+          start(1.5); if (ac) { master.gain.cancelScheduledValues(ac.currentTime); master.gain.setTargetAtTime(on ? 0.9 : 0, ac.currentTime, on ? 0.5 : 0.15); if (!on) dozing = setTimeout(() => ac.suspend(), 1200); }
           return on;
         },
         plop(k = 0.5, x = 0) { if (!ac || !on) return; const f = 320 + 260 * Math.random() - 120 * k; tone('sine', f, f * 2.3, 0.11, 0.16 * (0.4 + k), x); tone('sine', f * 1.5, f * 3.1, 0.07, 0.07, x, null, 0.05); },
@@ -3164,6 +3164,7 @@
     }
     // squeeze enough ducks and the whole pond answers
     function chorus() { ducks.forEach((d) => { if (d.held) return; const w = 250 + Math.hypot(d.x, d.z) * 14 + Math.random() * 120; setTimeout(() => { if (d.held || d.air) return; d.vy += 15; d.y += d.s; d.vsq -= 4; dropAt(d.x, d.z, 2.4 * d.s, 2.4); if (d.i % 3 === 0) sound.squeak(d.pitch / Math.pow(d.s, 0.5), clamp(d.x / 80, -.8, .8)); }, w); }); }
+    for (const n of ['pointerup', 'click', 'keydown']) addEventListener(n, () => sound.start());      // phones only let sound begin once the finger lifts
     addEventListener('pointerup', (e) => {
       if (!down || e.pointerId !== down.id) return;
       const dn = down; down = null;
