@@ -1,0 +1,17 @@
+The pond's soundscape is made from field recordings by the US National Park Service,
+which are in the public domain. Thank you to the people who sat still long enough to make them.
+Each was trimmed, filtered, levelled and (for the beds) looped.
+
+day.mp3       Moraine wetland ambience with red-winged blackbirds, Rocky Mountain National Park
+dawn.mp3      Dawn chorus, Yellowstone National Park
+crickets.mp3  Crickets, Mojave National Preserve
+frogs.mp3     Chorus frogs, Yellowstone National Park
+calls.mp3     Spotted owl, Yosemite National Park
+              Common poorwill, Great Basin National Park
+              Common loon, Yellowstone National Park
+              Hermit thrush, Yosemite National Park
+
+Sources
+https://www.nps.gov/subjects/sound/gallery.htm
+https://www.nps.gov/yell/learn/photosmultimedia/soundlibrary.htm
+https://www.nps.gov/romo/learn/photosmultimedia/soundlibrary.htm
